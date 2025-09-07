@@ -1,0 +1,113 @@
+Great — **Step 5: Persistence plan** (design-only, no code).
+
+# DB choices & lifecycle
+
+* **Local (MVP):** SQLite file `taskflow.db` (zero-setup, durable enough for dev).
+* **Small prod:** PostgreSQL (managed if possible). Same schema; swap the DSN via env.
+
+# Table schema (MVP → prod-ready)
+
+**tasks**
+
+* `id` (TEXT) — app-generated ULID/KSUID or `tsk_<12-16 hex>`. PK.
+* `user_id` (TEXT) — from JWT `sub`. **All queries must scope by this.**
+* `description` (TEXT, ≤2000).
+* `due` (TIMESTAMPTZ, NULL).
+* `priority` (ENUM/TEXT: `low|medium|high`, NULL → “unspecified”).
+* `status` (ENUM/TEXT: `open|done`, default `open`).
+* `created_at` (TIMESTAMPTZ, default now).
+* `updated_at` (TIMESTAMPTZ, auto-update on change).
+* *(Optional later)* `deleted_at` (TIMESTAMPTZ, soft delete).
+
+# Constraints & data rules
+
+* `description` NOT NULL; trim leading/trailing whitespace at write time.
+* `status` constrained to `open|done`.
+* `priority` constrained to `low|medium|high` or NULL.
+* `due` must be valid ISO-8601 with timezone on input; store UTC in DB.
+* **Owner-only access:** every read/update must include `user_id = :uid`.
+
+# Indexes (for speed & pagination)
+
+* `idx_tasks_user_status_created` on (`user_id`, `status`, `created_at` DESC).
+* `idx_tasks_user_created` on (`user_id`, `created_at` DESC) — generic listing.
+* `idx_tasks_user_priority` on (`user_id`, `priority`) — if you filter by priority often.
+* *(Optional later)* `idx_tasks_due` on (`due`) — useful if you add reminders.
+
+# IDs & pagination
+
+* **IDs:** Generate app-side (ULID or ksuid-style gives time-sortable, collision-safe IDs).
+* **Pagination:** Keyset pagination with `(created_at, id)`:
+
+  * Request: `limit` + opaque `cursor`.
+  * Response: `items[]` + `next_cursor` (encode last item’s `(created_at,id)` in base64).
+* **Ordering:** Newest first (`created_at DESC, id DESC` as tiebreaker).
+
+# Timestamps
+
+* All times stored in **UTC**.
+* Accept inputs in ISO-8601 with TZ; normalize to UTC.
+* `created_at` default: DB `NOW()` (Postgres) or set in app (SQLite).
+* `updated_at` via app logic (update on write) or DB trigger (Postgres).
+
+# Transactions & integrity
+
+* **Each tool call** runs in a DB transaction:
+
+  * `add_task`: single insert → commit; on error: rollback.
+  * `mark_task_done`: single update where (`id` AND `user_id`) → commit; 404 if 0 rows.
+* **Foreign keys:** not needed in MVP (no related tables yet).
+* **Isolation:** default is fine; operations are short and conflict-free.
+
+# Migration strategy (Alembic)
+
+* **Initialize** migrations from day one (even on SQLite).
+* **Forward-compatible changes**:
+
+  * Add columns as NULLable → backfill if needed → set NOT NULL later.
+  * For enums on Postgres: use `CHECK` constraints initially for portability, or manage enum type migrations explicitly.
+* **Workflow**:
+
+  1. Edit models (SQLAlchemy).
+  2. `alembic revision -m "…"`.
+  3. `alembic upgrade head` locally.
+  4. Repeat in small prod against Postgres.
+
+# Environment configuration
+
+* **Local DSN:** `sqlite:///./taskflow.db`
+* **Small prod DSN:** `postgresql+psycopg2://user:pass@host:5432/taskflow`
+* Pooling (Postgres): use SQLAlchemy pool; consider pgbouncer later.
+
+# Data retention & cleanup (nice-to-have)
+
+* **Soft delete** via `deleted_at`.
+* Periodic cleanup for very old “done” tasks (e.g., archive after N days).
+* If you add reminders later, a small `job_runs` table can track executions.
+
+# Backups & restore (small prod)
+
+* Managed Postgres: enable daily snapshots + Point-In-Time Recovery.
+* Periodically test restore to a staging DB.
+* SQLite (local): just the file; you may copy before risky migrations.
+
+# Security & privacy
+
+* Scope every query by `user_id`.
+* Avoid logging PII (`description`) at info level; log only IDs and status fields.
+* **Authorization at data layer**: for any read/update, combine the `id` with `user_id` in the WHERE clause.
+
+# Observability hooks (DB)
+
+* Log query durations over a threshold (e.g., >200ms).
+* Basic counters: inserts, updates, list queries.
+* Surface DB connectivity on `/readyz`.
+
+# Seeding & fixtures (dev quality of life)
+
+* Optional: tiny seed script to create a few tasks for a fake `user_id`.
+* Pytest fixtures to start with a clean in-memory SQLite or temporary file DB.
+
+---
+
+If you’re happy with this persistence plan, we’ll move to **Step 6: Auth integration plan** (how JWT flows in, scopes per tool, and where we enforce it) — still design-only.

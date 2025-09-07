@@ -1,0 +1,123 @@
+Great — **Step 4: Transport design** (no code).
+
+# Endpoints
+
+* **`GET /mcp/capabilities`**
+
+  * Public read-only (for easier testing), or gated behind JWT if you prefer.
+  * Returns: server identity + tool catalog (schemas, required scopes, auth metadata).
+
+* **`POST /rpc`**
+
+  * JSON-RPC 2.0 envelope.
+  * Methods supported:
+
+    * `tools/list` → same payload as `/mcp/capabilities`.
+    * `tools/call` → executes a tool with validated `arguments`.
+
+* **Health**
+
+  * **`GET /healthz`** → app up.
+  * **`GET /readyz`** → DB reachable & migrations up-to-date.
+
+# Request/Response Format
+
+* **Content-Type:** `application/json; charset=utf-8`
+* **JSON-RPC request (examples)**
+
+  * `tools/list`
+
+    ```json
+    {"jsonrpc":"2.0","id":"1","method":"tools/list"}
+    ```
+  * `tools/call`
+
+    ```json
+    {
+      "jsonrpc":"2.0","id":"2","method":"tools/call",
+      "params":{"tool":"add_task","arguments":{"description":"...","priority":"high","due":"2025-09-05T17:00:00-04:00"}}
+    }
+    ```
+* **Success response**
+
+  ```json
+  {"jsonrpc":"2.0","id":"2","result":{"ok":true,"data":{/* tool-specific output */}}}
+  ```
+* **Error response (uniform)**
+
+  ```json
+  {
+    "jsonrpc":"2.0","id":"2",
+    "error":{"code":400,"message":"ValidationError","data":{"field":"priority","expected":["low","medium","high"],"received":"urgent"}}
+  }
+  ```
+
+# Authentication & Headers
+
+* **Auth scheme:** Auth0 OIDC/JWT.
+* **Header:** `Authorization: Bearer <JWT>`
+* **Scopes:**
+
+  * `tasks:read` → `list_tasks`, `tools/list` (if you choose to gate).
+  * `tasks:write` → `add_task`, `mark_task_done`.
+* **User identity:** `user_id` = JWT `sub` (opaque).
+
+# Idempotency & Safety
+
+* **Header (optional, for writes):** `Idempotency-Key: <opaque-uuid>`
+
+  * Server dedupes repeated `tools/call` for the same key + tool + arguments.
+* **Max request size:** 256 KB (reject larger with 413).
+* **Per-request timeout:** 5–10s at gateway; internal per-tool timeout (e.g., 3–5s).
+
+# HTTP Status Mapping (even though JSON-RPC is inside)
+
+* 200 → JSON-RPC success or JSON-RPC error (application-level error).
+* 400 → Malformed JSON, invalid JSON-RPC envelope.
+* 401 → Missing/invalid JWT.
+* 403 → Missing scopes.
+* 404 → Unknown path (not JSON-RPC), or unknown tool (you can also use 200 + JSON-RPC error; pick one policy and stick to it).
+* 413 → Payload too large.
+* 429 → Rate limited (if enabled at gateway).
+* 500 → Server crash paths only (avoid leaking internals).
+
+# CORS & Client Access
+
+* **CORS:** allow only expected origins if you call from a browser; otherwise disable or restrict.
+* **Headers to expose:** `Request-Id`, `RateLimit-*` (if using), `Retry-After` (429).
+
+# Versioning
+
+* **Server identity:** `server_id = "taskflow.v1"`; **`version`** in capabilities (e.g., `"1.0.0"`).
+* For breaking changes: bump to `taskflow.v2` and keep both registries available during migration.
+
+# Observability Headers
+
+* **Request correlation:**
+
+  * Accept `X-Request-Id` from client; else generate.
+  * Return `Request-Id` in responses.
+* **Logging fields:** `request_id`, `user_id_hash`, `tool`, `latency_ms`, `outcome`.
+
+# Rate Limiting (small-prod, at gateway)
+
+* Token bucket per IP and/or per `user_id` (JWT `sub`).
+* Suggested: **`10 r/s`** with burst 20 for `/rpc`; stricter for anonymous `/mcp/capabilities` if public.
+
+# Pagination (for `list_tasks`)
+
+* **Inputs:** `limit` (default 50, max 200), `cursor` (opaque).
+* **Outputs:** `items: [...], next_cursor` (or `null`).
+* Cursor encodes `(created_at,id)` for keyset pagination.
+
+# Security Hardening
+
+* **TLS required** (reject HTTP in prod).
+* **Strict input validation** (reject unknown fields).
+* **Response shaping** (no stack traces in JSON).
+* **Headers:** `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Content-Security-Policy` (if you later serve any UI).
+* **JWT clock skew tolerance:** small (e.g., ±60s).
+
+---
+
+If this transport plan looks good, next is **Step 5: Persistence plan** (how we’ll create the schema, pick IDs, timestamps, and prepare Alembic migration strategy) — still design-only, no code.

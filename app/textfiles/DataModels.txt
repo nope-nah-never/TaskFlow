@@ -1,0 +1,94 @@
+Great — moving to **Step 2: Data Model** (no code).
+
+# Entities
+
+## Task
+
+* **id** (string, ULID/ksuid-style or `tsk_...`): primary key.
+* **user\_id** (string): owner, from JWT `sub` (Auth0).
+* **description** (text, ≤2000 chars).
+* **due** (timestamptz, nullable).
+* **priority** (enum: `low|medium|high`, nullable → default `null`).
+* **status** (enum: `open|done`, default `open`).
+* **created\_at** (timestamptz, default now).
+* **updated\_at** (timestamptz, auto-update).
+
+## APIKey (optional, only if you later allow non-OIDC service access)
+
+* **id** (string)
+* **tenant\_id/user\_id** (string)
+* **hash** (string, hashed secret)
+* **scopes** (string, space-separated)
+* **created\_at**, **expires\_at**, **revoked** (bool)
+
+*(For MVP you can skip API keys since we’re using Auth0 JWTs.)*
+
+# Relationships
+
+* One **User (Auth0)** → many **Tasks** (by `user_id`).
+* We don’t store a Users table in MVP; `user_id` is opaque from JWT.
+
+# Constraints & Defaults
+
+* `status` ∈ {open, done}; default `open`.
+* `priority` ∈ {low, medium, high} or `NULL` (meaning unspecified).
+* `description` NOT NULL, trimmed.
+* All reads and writes **must filter by `user_id`** (auth scoping).
+
+# Indexes (Postgres-ready; still fine on SQLite)
+
+* `idx_task_user_status_created`: (`user_id`, `status`, `created_at` DESC) — speeds **list by status**.
+* `idx_task_user_created`: (`user_id`, `created_at` DESC) — generic listing.
+* `idx_task_user_priority`: (`user_id`, `priority`) — if you filter by priority often.
+* (Optional) `idx_task_due`: (`due`) — if you later schedule reminders.
+
+# Pagination Strategy
+
+* **Keyset pagination** for scale: `(created_at, id)` as the cursor pair.
+* Request takes `limit` + `cursor` (opaque), returns `next_cursor` if more.
+
+# Multi-Tenancy (future-proof)
+
+* If you ever add orgs, introduce **tenant\_id** and make composite indexes begin with `(tenant_id, user_id, ...)`.
+* All queries then scope by `(tenant_id, user_id)`.
+
+# Soft Delete (optional)
+
+* Add `deleted_at` (timestamptz, nullable).
+* Default queries exclude `deleted_at IS NOT NULL`.
+
+# Minimal ER sketch (text)
+
+```
+[Auth0 User] --(user_id from JWT)--> [Task]
+Task(id PK, user_id, description, due, priority, status, created_at, updated_at)
+```
+
+# Sample Rows
+
+```
+id: tsk_01J8P3Q2X1
+user_id: auth0|64f...a1
+description: "Finish OS assignment"
+due: 2025-09-05T21:00:00Z
+priority: "high"
+status: "open"
+created_at: 2025-09-04T10:22:11Z
+updated_at: 2025-09-04T10:22:11Z
+```
+
+# Validation rules (align with contract)
+
+* `description` non-empty; strip whitespace.
+* `due` must be ISO-8601 with timezone.
+* Reject unknown fields (schema-strict).
+* Only the owner (`user_id` from JWT) can mutate/read the row.
+
+# Migration notes (when you later switch to Postgres)
+
+* Create table with enums (or use CHECK constraints for portability).
+* Add indexes above.
+* Ensure `created_at` defaults to `NOW()`; `updated_at` maintained by trigger or app.
+* If moving data from SQLite, export/import and then run migration to add indexes.
+
+If this looks right, we’ll proceed to **Step 3: Dispatcher design** (tool registry, method mapping, and error contract wiring) — still without code, just the design.

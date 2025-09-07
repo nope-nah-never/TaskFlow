@@ -1,0 +1,116 @@
+{
+  "info": {
+    "name": "TaskFlow MCP Server",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://127.0.0.1:8000/healthz",
+          "protocol": "http",
+          "host": ["127.0.0.1"],
+          "port": "8000",
+          "path": ["healthz"]
+        }
+      }
+    },
+    {
+      "name": "Capabilities",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://127.0.0.1:8000/mcp/capabilities",
+          "protocol": "http",
+          "host": ["127.0.0.1"],
+          "port": "8000",
+          "path": ["mcp", "capabilities"]
+        }
+      }
+    },
+    {
+      "name": "RPC - tools/list",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": \"1\",\n  \"method\": \"tools/list\"\n}"
+        },
+        "url": {
+          "raw": "http://127.0.0.1:8000/rpc",
+          "protocol": "http",
+          "host": ["127.0.0.1"],
+          "port": "8000",
+          "path": ["rpc"]
+        }
+      }
+    },
+    {
+      "name": "RPC - add_task",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": \"2\",\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"tool\": \"add_task\",\n    \"arguments\": {\n      \"description\": \"Finish OS assignment\",\n      \"priority\": \"high\"\n    }\n  }\n}"
+        },
+        "url": {
+          "raw": "http://127.0.0.1:8000/rpc",
+          "protocol": "http",
+          "host": ["127.0.0.1"],
+          "port": "8000",
+          "path": ["rpc"]
+        }
+      }
+    },
+    {
+      "name": "RPC - list_tasks",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": \"3\",\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"tool\": \"list_tasks\",\n    \"arguments\": { \"status\": \"open\" }\n  }\n}"
+        },
+        "url": {
+          "raw": "http://127.0.0.1:8000/rpc",
+          "protocol": "http",
+          "host": ["127.0.0.1"],
+          "port": "8000",
+          "path": ["rpc"]
+        }
+      }
+    },
+    {
+      "name": "RPC - mark_task_done",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": \"4\",\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"tool\": \"mark_task_done\",\n    \"arguments\": { \"id\": \"REPLACE_WITH_TASK_ID\" }\n  }\n}"
+        },
+        "url": {
+          "raw": "http://127.0.0.1:8000/rpc",
+          "protocol": "http",
+          "host": ["127.0.0.1"],
+          "port": "8000",
+          "path": ["rpc"]
+        }
+      }
+    }
+  ]
+}

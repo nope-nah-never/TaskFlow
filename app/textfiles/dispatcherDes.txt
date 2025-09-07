@@ -1,0 +1,94 @@
+Great — **Step 3: Dispatcher design** (no code, just the blueprint).
+
+# Purpose
+
+Turn a JSON-RPC call into the right **tool handler** with **validation, auth, scoping, and uniform errors**.
+
+# Inputs & Outputs
+
+* **Input:** JSON-RPC 2.0 request to `/rpc` with `method` ∈ `{tools/list, tools/call}`.
+* **Output:**
+
+  * For `tools/list`: capability document.
+  * For `tools/call`: `{ ok: true, data: <tool output> }` or a normalized JSON-RPC `error`.
+
+# Core Concepts
+
+### 1) Tool Registry (single source of truth)
+
+A static map loaded at startup:
+
+* `name` → {
+
+  * **description**
+  * **input\_schema** (JSON Schema) & **output\_schema**
+  * **required\_scopes** (e.g., `["tasks:read"]` or `["tasks:write"]`)
+  * **handler** (business operation name)
+    }
+    This registry feeds both:
+* Capability discovery (`tools/list` / `/mcp/capabilities`)
+* Dispatch resolution at runtime
+
+### 2) Dispatch Lifecycle (tools/call)
+
+1. **Auth**: Verify JWT → extract `user_id` (JWT `sub`).
+2. **Routing**: Lookup `tool` in registry; 404 if missing.
+3. **AuthZ**: Check `required_scopes` vs token scopes; 403 if missing.
+4. **Validation**: Validate `arguments` against `input_schema`; 400 `ValidationError` if bad.
+5. **Context build**: Open DB session; create a **request context** `{user_id, request_id, now, db}`.
+6. **Execute**: Call the tool’s **handler** with `(context, validated_args)`.
+7. **Serialize**: Validate handler result against **output\_schema** (defense-in-depth).
+8. **Respond**: `{ ok: true, data: <result> }`.
+9. **Cleanup**: Close DB session.
+
+### 3) Error Contract (uniform)
+
+* `401 Unauthorized` → bad/missing JWT.
+* `403 Forbidden` → missing scope.
+* `404 NotFound` → unknown tool / resource not found.
+* `400 ValidationError` → schema mismatch.
+* `400 ToolError` → domain errors (e.g., marking non-existent task).
+  All errors: `{ code, message, data? }` with **stable messages** and optional `field` hints.
+
+### 4) Scoping & Safety
+
+* The dispatcher injects `user_id` into the handler context; **handlers must never read/write without scoping by `user_id`**.
+* Optional **idempotency**: if `Idempotency-Key` header present for write tools, dedupe via cache.
+
+### 5) Observability Hooks
+
+* Generate a `request_id` per call.
+* Log fields: `request_id, tool, user_id_hash, latency_ms, status(outcome)`.
+* Expose counters: `tool_calls_total{tool,outcome}` and `tool_latency_ms{tool}`.
+
+### 6) Limits & Guardrails
+
+* Max payload size (e.g., 256 KB) enforced at web layer.
+* Per-tool **timeout** (e.g., 2–5s).
+* Basic **rate limiting** (later at gateway/NGINX).
+
+### 7) Capability Discovery Path
+
+* `tools/list` returns the registry’s `name/description/input_schema/output_schema/required_scopes` plus `server_id`, `version`, and auth metadata (issuer, audience).
+
+# Sequence (happy path)
+
+```
+Client → /rpc {method: "tools/call", params: {tool:"add_task", arguments:{...}}}
+Dispatcher:
+  verify JWT → check scopes → validate args → open DB → handler(add_task)
+  handler scopes by user_id → writes DB → returns DTO
+Dispatcher:
+  validate DTO → { ok:true, data: DTO } → log/metrics → close DB
+```
+
+# Edge Cases to Pin
+
+* Unknown fields in `arguments` → 400 ValidationError.
+* Tool unavailable (feature-flagged off) → 404 NotFound (or 403 if policy).
+* DB failure → 500 with sanitized `ToolError` message (no internals).
+* Clock/Timezone: all times are **ISO-8601 with TZ** in/out.
+
+---
+
+If this looks good, we’ll proceed to **Step 4: Transport design** (endpoints, JSON-RPC envelope rules, headers like `Authorization` and optional `Idempotency-Key`) — still without code.

@@ -1,0 +1,188 @@
+Perfect. Step 1 = **define the contract**. Here’s the pinned spec (no code):
+
+# Server identity
+
+* **server\_id:** `taskflow.v1`
+* **version:** `1.0.0`
+* **audience (Auth0):** `https://taskflow.api`
+
+# Tools (names, intent, schemas)
+
+## 1) `add_task`
+
+* **Description:** Create a task with text, optional due time, and priority.
+* **Auth scope:** `tasks:write`
+* **Input JSON Schema (draft-2020-12):**
+
+```json
+{
+  "type": "object",
+  "required": ["description"],
+  "properties": {
+    "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "due": { "type": "string", "format": "date-time" },
+    "priority": { "type": "string", "enum": ["low", "medium", "high"] }
+  },
+  "additionalProperties": false
+}
+```
+
+* **Output JSON Schema:**
+
+```json
+{
+  "type": "object",
+  "required": ["id","description","status","created_at"],
+  "properties": {
+    "id": { "type": "string" },
+    "description": { "type": "string" },
+    "due": { "type": ["string","null"], "format": "date-time" },
+    "priority": { "type": ["string","null"], "enum": ["low","medium","high",null] },
+    "status": { "type": "string", "enum": ["open","done"] },
+    "created_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}
+```
+
+## 2) `list_tasks`
+
+* **Description:** List tasks filtered by status and/or priority, newest first.
+* **Auth scope:** `tasks:read`
+* **Input JSON Schema:**
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "status": { "type": "string", "enum": ["open","done","all"], "default": "open" },
+    "priority": { "type": "string", "enum": ["low","medium","high"] },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 },
+    "cursor": { "type": "string", "description": "Opaque pagination cursor" }
+  },
+  "additionalProperties": false
+}
+```
+
+* **Output JSON Schema:**
+
+```json
+{
+  "type": "object",
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id","description","status","created_at"],
+        "properties": {
+          "id": { "type": "string" },
+          "description": { "type": "string" },
+          "due": { "type": ["string","null"], "format": "date-time" },
+          "priority": { "type": ["string","null"], "enum": ["low","medium","high",null] },
+          "status": { "type": "string", "enum": ["open","done"] },
+          "created_at": { "type": "string", "format": "date-time" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "next_cursor": { "type": ["string","null"] }
+  },
+  "additionalProperties": false
+}
+```
+
+## 3) `mark_task_done`
+
+* **Description:** Mark a task as completed by ID.
+* **Auth scope:** `tasks:write`
+* **Input JSON Schema:**
+
+```json
+{
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": { "type": "string" }
+  },
+  "additionalProperties": false
+}
+```
+
+* **Output JSON Schema:**
+
+```json
+{
+  "type": "object",
+  "required": ["ok"],
+  "properties": { "ok": { "type": "boolean", "const": true } },
+  "additionalProperties": false
+}
+```
+
+# JSON-RPC methods
+
+* **`tools/list`** → returns capability document (below).
+* **`tools/call`** → body:
+
+  ```json
+  {
+    "jsonrpc":"2.0",
+    "id":"<any>",
+    "method":"tools/call",
+    "params":{
+      "tool":"<add_task|list_tasks|mark_task_done>",
+      "arguments": { /* per input schema */ }
+    }
+  }
+  ```
+
+# Capability document (returned by `/mcp/capabilities` or `tools/list`)
+
+```json
+{
+  "server_id": "taskflow.v1",
+  "version": "1.0.0",
+  "auth": { "type": "oidc-jwt", "issuer": "https://YOUR_TENANT.us.auth0.com/", "audience": "https://taskflow.api" },
+  "tools": [
+    { "name": "add_task", "description": "Create a task...", "input_schema": { /* schema above */ }, "output_schema": { /* schema above */ }, "required_scopes": ["tasks:write"] },
+    { "name": "list_tasks", "description": "List tasks...", "input_schema": { }, "output_schema": { }, "required_scopes": ["tasks:read"] },
+    { "name": "mark_task_done", "description": "Mark a task done...", "input_schema": { }, "output_schema": { }, "required_scopes": ["tasks:write"] }
+  ]
+}
+```
+
+# Error contract (uniform)
+
+When something goes wrong in `tools/call`, return JSON-RPC error with this shape:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "<same as request>",
+  "error": {
+    "code": 400,
+    "message": "ValidationError | ToolError | Unauthorized | Forbidden | NotFound",
+    "data": {
+      "field": "priority",
+      "expected": ["low","medium","high"],
+      "received": "urgent"
+    }
+  }
+}
+```
+
+* **401 Unauthorized:** missing/invalid JWT.
+* **403 Forbidden:** JWT valid but missing scope.
+* **404 NotFound:** task id doesn’t exist.
+* **400 ValidationError:** schema mismatch.
+
+# Non-functional notes to lock in
+
+* **Datetime format:** ISO-8601 with timezone (`YYYY-MM-DDTHH:mm:ssZ`).
+* **Ordering:** `list_tasks` returns items sorted by `created_at` desc.
+* **Pagination:** optional `limit` + `cursor` to future-proof.
+* **Multi-user:** all operations implicitly scoped to the authenticated `user_id` (from JWT `sub`).
+
+If this looks good, we move to Step 2 (**data model**) next.
